@@ -16,9 +16,9 @@ This installs and launches the app for your Windows user and adds a shortcut to 
 
 ## Use the tray
 
-Click the green bars in the system tray or under the taskbar’s **Show hidden icons** arrow. The flyout shows the percentage remaining for 5-hour and weekly windows, Cursor’s billing cycle, and Devin’s daily window. Click a provider to see all quota windows and reset times. When several model groups have the same window length, the summary shows the lowest percentage remaining.
+Click the green bars in the system tray or under the taskbar’s **Show hidden icons** arrow. Each provider row labels the allowances it reports. Cursor can show separate monthly model pools or a shared weekly allowance. Devin Max shows its weekly allowance, while plans with a daily allowance show both. Z.ai can report coding and MCP tool quotas with different reset times. Click a provider to see all returned limits and reset times.
 
-Click **Refresh** to fetch current limits. The flyout also refreshes automatically while open. The app stays idle while the flyout is closed. A dash means a window has no reported value.
+Click **Refresh** to fetch current limits. The flyout also refreshes automatically while open. The app stays idle while the flyout is closed.
 
 ## Automatic setup
 

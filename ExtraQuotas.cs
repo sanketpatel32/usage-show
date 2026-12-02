@@ -38,7 +38,7 @@ static partial class Quotas
 
     static async Task<Reading> Cursor()
     {
-        const string dashboard = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
+        const string dashboard = "https://api2.cursor.sh/aiserver.v1.DashboardService/";
         var config = Env("XDG_CONFIG_HOME") ?? Path.Combine(Home, ".config");
         var desktop = ReadCursorDesktopToken(Path.Combine(Roaming, "Cursor", "User", "globalStorage", "state.vscdb"));
         var tokens = new[]
@@ -50,8 +50,12 @@ static partial class Quotas
         };
         foreach (var token in tokens.Where(t => !string.IsNullOrEmpty(t) && t.StartsWith("eyJ", StringComparison.Ordinal)).Distinct())
         {
-            var result = await UsageRequest(dashboard, new { }, token);
-            if (result != null) return ParseCursor(result);
+            var result = await UsageRequest(dashboard + "GetCurrentPeriodUsage", new { }, token);
+            if (result == null) continue;
+            var extra = await Task.WhenAll(
+                OptionalCursorUsage(dashboard + "GetPlanInfo", token),
+                OptionalCursorUsage(dashboard + "GetSandUsageStatus", token));
+            return ParseCursor(result, Get(extra[0], "planInfo"), extra[1]);
         }
         return new Reading { Detail = "Sign in with cursor-agent login, then refresh." };
     }
@@ -192,14 +196,45 @@ static partial class Quotas
     [DllImport("bcrypt.dll")]
     static extern int BCryptCloseAlgorithmProvider(IntPtr algorithm, int flags);
 
-    static Reading ParseCursor(object result)
+    static async Task<object> OptionalCursorUsage(string url, string token)
     {
-        var reading = new Reading();
+        try { return await UsageRequest(url, new { }, token); }
+        catch (HttpRequestException) { return null; }
+        catch (TaskCanceledException) { return null; }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    static Reading ParseCursor(object result, object info, object shared)
+    {
+        var reading = new Reading { Detail = Str(Get(shared, "cursorPlanName")) ?? Str(Get(info, "planName")) };
         var plan = Get(result, "planUsage");
         var reset = Unix(Get(result, "billingCycleEnd"), true);
-        reading.Add("Billing cycle", 100 - Num(Get(plan, "totalPercentUsed")), reset);
-        reading.Add("Auto models", 100 - Num(Get(plan, "autoPercentUsed")), reset);
-        reading.Add("API models", 100 - Num(Get(plan, "apiPercentUsed")), reset);
+        string period = Str(Get(info, "includedUsagePeriod"));
+        bool weekly = period == "INCLUDED_USAGE_PERIOD_WEEKLY";
+        bool unified = Equals(Get(shared, "isUnified"), true) ||
+            Str(Get(shared, "billingBrand")) == "SAND_BILLING_BRAND_GROK";
+        var sharedReset = Iso(Get(shared, "nextResetTimestampUtc"));
+        var sharedUsed = Num(Get(shared, "usagePercent"));
+        if (unified || weekly)
+        {
+            if (Equals(Get(shared, "hasNonZeroIncludedLimit"), true) && sharedReset.HasValue && sharedUsed.HasValue)
+                reading.Add("Shared weekly usage", 100 - sharedUsed, sharedReset, "Weekly");
+            else if (weekly && !Equals(Get(shared, "hasNonZeroIncludedLimit"), false))
+                reading.Add("Weekly included usage", 100 - Num(Get(plan, "totalPercentUsed")), reset, "Weekly");
+        }
+        else
+        {
+            bool monthly = period == "INCLUDED_USAGE_PERIOD_MONTHLY";
+            reading.Add(monthly ? "Cursor models · monthly" : "Cursor models",
+                100 - Num(Get(plan, "autoPercentUsed")), reset, monthly ? "Cursor / mo" : "Cursor AI");
+            reading.Add(monthly ? "Other models · monthly" : "Other models",
+                100 - Num(Get(plan, "apiPercentUsed")), reset, monthly ? "Other / mo" : "Other AI");
+            reading.Add(monthly ? "Monthly included usage" : "Billing cycle",
+                100 - Num(Get(plan, "totalPercentUsed")), reset, monthly ? "Monthly" : "Cycle");
+            if (Equals(Get(shared, "hasNonZeroIncludedLimit"), true) && sharedReset.HasValue)
+                reading.Add("Grok Bot · weekly", 100 - sharedUsed, sharedReset, "Grok weekly");
+        }
         if (reading.Limits.Count == 0) reading.Detail = "Cursor returned no subscription limits.";
         return reading;
     }
@@ -236,8 +271,11 @@ static partial class Quotas
         var status = Get(Get(result, "userStatus"), "planStatus");
         var plan = Get(result, "planInfo") ?? Get(status, "planInfo");
         var reading = new Reading { Detail = Str(Get(plan, "planName")) };
+        bool hideDaily = Equals(Get(status, "hideDailyQuota"), true) || Equals(Get(plan, "hideDailyQuota"), true) ||
+            string.Equals(reading.Detail, "Max", StringComparison.OrdinalIgnoreCase);
         foreach (var entry in new[] { "daily", "weekly" })
         {
+            if (entry == "daily" && hideDaily) continue;
             var reset = Unix(Get(status, entry + "QuotaResetAtUnix"));
             var remaining = Num(Get(status, entry + "QuotaRemainingPercent"));
             if (!remaining.HasValue && reset.HasValue) remaining = 0;
@@ -281,8 +319,14 @@ static partial class Quotas
 
     static void CheckExtraProviders()
     {
-        var cursor = ParseCursor(Json(@"{""billingCycleEnd"":""1800000000000"",""planUsage"":{""totalPercentUsed"":40}}"));
+        var cursor = ParseCursor(Json(@"{""billingCycleEnd"":""1800000000000"",""planUsage"":{""totalPercentUsed"":40}}"), null, null);
+        var usage = Json(@"{""planUsage"":{""totalPercentUsed"":70,""autoPercentUsed"":30,""apiPercentUsed"":90}}");
+        var cursorMonthly = ParseCursor(usage, Json(@"{""includedUsagePeriod"":""INCLUDED_USAGE_PERIOD_MONTHLY""}"), null);
+        var cursorWeekly = ParseCursor(usage, null, Json(@"{""isUnified"":true,""hasNonZeroIncludedLimit"":true,
+            ""usagePercent"":26,""nextResetTimestampUtc"":""2027-01-15T08:00:00Z""}"));
         var devin = ParseDevin(Json(@"{""userStatus"":{""planStatus"":{""weeklyQuotaRemainingPercent"":95,""dailyQuotaResetAtUnix"":""1800000000""}}}"));
+        var devinMax = ParseDevin(Json(@"{""planInfo"":{""planName"":""Max""},""userStatus"":{""planStatus"":{
+            ""weeklyQuotaRemainingPercent"":60,""dailyQuotaRemainingPercent"":100}}}"));
         var session = new Reading();
         session.Add("5-hour", 52, DateTimeOffset.Now.AddMinutes(-1));
         session.Add("Weekly", 83, DateTimeOffset.Now.AddDays(1));
@@ -290,7 +334,10 @@ static partial class Quotas
         var cached = RememberMuse(new Reading(), "server_sent_no_usage", "test-account");
         var changedAccount = RememberMuse(new Reading(), "server_sent_no_usage", "other-account");
         if (cursor.Limits.Count != 1 || cursor.Limits[0].Remaining != 60 ||
+            cursorMonthly.Limits.Count != 3 || cursorMonthly.Limits[0].Name != "Cursor models · monthly" ||
+            cursorWeekly.Limits.Count != 1 || cursorWeekly.Limits[0].Remaining != 74 || cursorWeekly.Limits[0].SummaryName != "Weekly" ||
             devin.Limits.Count != 2 || devin.Limits[0].Remaining != 0 || devin.Limits[1].Remaining != 95 ||
+            devinMax.Limits.Count != 1 || devinMax.Limits[0].Name != "Weekly" ||
             cursor.Limits[0].Reset != devin.Limits[0].Reset ||
             !cached.Cached || cached.Limits.Count != 1 || cached.Limits[0].Name != "Weekly" || changedAccount.Limits.Count != 0)
             throw new InvalidOperationException("Cursor, Devin or Muse check failed.");

@@ -13,6 +13,7 @@ using System.Web.Script.Serialization;
 sealed class Limit
 {
     public string Name;
+    public string SummaryName;
     public double Remaining;
     public DateTimeOffset? Reset;
 }
@@ -24,10 +25,11 @@ sealed class Reading
     public bool Cached;
     public DateTimeOffset Checked = DateTimeOffset.Now;
 
-    public void Add(string name, double? remaining, DateTimeOffset? reset)
+    public void Add(string name, double? remaining, DateTimeOffset? reset, string summaryName = null)
     {
         if (remaining.HasValue && !double.IsNaN(remaining.Value) && !double.IsInfinity(remaining.Value))
-            Limits.Add(new Limit { Name = name, Remaining = Math.Max(0, Math.Min(100, remaining.Value)), Reset = reset });
+            Limits.Add(new Limit { Name = name, SummaryName = summaryName,
+                Remaining = Math.Max(0, Math.Min(100, remaining.Value)), Reset = reset });
     }
 }
 
@@ -317,12 +319,17 @@ static partial class Quotas
             var unit = Num(Get(window, "unit"));
             var number = Num(Get(window, "number"));
             string label;
-            if (type == "TIME_LIMIT") label = "MCP tools";
+            string summaryName = null;
+            if (type == "TIME_LIMIT")
+            {
+                label = unit == 5 && number == 1 ? "Monthly MCP tools" : "MCP tools";
+                summaryName = unit == 5 && number == 1 ? "MCP / mo" : "MCP tools";
+            }
             else if (type == "TOKENS_LIMIT" || type == "CREDIT_LIMIT")
                 label = unit == 3 && number == 5 ? "5-hour" : unit == 6 && number == 1 ? "Weekly" :
                     type == "CREDIT_LIMIT" ? "Credits" : "Tokens";
             else continue;
-            reading.Add(label, 100 - Num(Get(window, "percentage")), Unix(Get(window, "nextResetTime"), true));
+            reading.Add(label, 100 - Num(Get(window, "percentage")), Unix(Get(window, "nextResetTime"), true), summaryName);
         }
         if (reading.Limits.Count == 0) reading.Detail = "Z.ai returned no coding-plan limits.";
         return reading;
@@ -390,12 +397,14 @@ static partial class Quotas
     {
         var codex = ParseCodex(Json(@"{""rateLimitsByLimitId"":{""codex"":{""primary"":{""usedPercent"":0,""windowDurationMins"":10080,""resetsAt"":1800000000}},""extra"":{""primary"":{""usedPercent"":100,""windowDurationMins"":300}}}}"));
         var zai = ParseZai(Json(@"{""data"":{""limits"":[{""type"":""CREDIT_LIMIT"",""unit"":3,""number"":5,""percentage"":23,""nextResetTime"":1800000000000},{""type"":""CREDIT_LIMIT"",""unit"":6,""number"":1}]}}"));
+        var zaiMcp = ParseZai(Json(@"{""data"":{""limits"":[{""type"":""TIME_LIMIT"",""unit"":5,""number"":1,""percentage"":25}]}}"));
         var muse = ParseMuse(Json(@"{""allowance"":{""window"":{""usedPercent"":9,""resetsAtMs"":1800000000000}}}"));
         var idleMuse = ParseMuse(Json(@"{""reason"":""server_sent_no_usage"",""allowance"":null}"));
         var agy = ParseAntigravity(Json(@"{""command"":{""data"":{""groups"":[{""name"":""Gemini"",""buckets"":[{""window"":""weekly"",""remaining_fraction"":0.75,""reset_time"":""2027-01-15T08:00:00Z""}]}]}}}"));
         if (codex.Limits.Count != 2 || codex.Limits[0].Name != "Weekly" || codex.Limits[0].Remaining != 100 ||
             codex.Limits[1].Remaining != 0 || zai.Limits.Count != 1 || zai.Limits[0].Remaining != 77 ||
             !zai.Limits[0].Reset.HasValue || zai.Limits[0].Reset != codex.Limits[0].Reset ||
+            zaiMcp.Limits.Count != 1 || zaiMcp.Limits[0].Name != "Monthly MCP tools" || zaiMcp.Limits[0].Remaining != 75 ||
             muse.Limits.Count != 1 || muse.Limits[0].Remaining != 91 || muse.Limits[0].Reset != zai.Limits[0].Reset ||
             idleMuse.Limits.Count != 0 || !idleMuse.Detail.StartsWith("No active Muse") ||
             agy.Limits.Count != 1 || agy.Limits[0].Name != "Gemini · Weekly" || agy.Limits[0].Remaining != 75 ||

@@ -237,11 +237,11 @@ sealed class QuotaWindow : Form
     readonly TableLayoutPanel summary = new TableLayoutPanel { ColumnCount = 3, Height = 157, Dock = DockStyle.Top };
     readonly TableLayoutPanel details = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Top };
     readonly Reading[] readings = new Reading[Quotas.Names.Length];
+    readonly Label[,] captions = new Label[Quotas.Names.Length, 2];
     readonly Label[,] values = new Label[Quotas.Names.Length, 2];
     readonly Panel[,] meters = new Panel[Quotas.Names.Length, 2];
     readonly Button[] providers = new Button[Quotas.Names.Length];
     readonly int[] enabled;
-    readonly bool mixedWindows;
     readonly Label status;
     readonly Label title;
     readonly Button refresh;
@@ -254,7 +254,6 @@ sealed class QuotaWindow : Form
     public QuotaWindow(int[] enabled)
     {
         this.enabled = enabled;
-        mixedWindows = enabled.Any(index => Quotas.Ids[index] == "cursor" || Quotas.Ids[index] == "devin");
         bool dark = !SystemInformation.HighContrast && Equals(Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1), 0);
         surface = dark ? Color.FromArgb(30, 32, 40) : SystemColors.Window;
@@ -300,11 +299,7 @@ sealed class QuotaWindow : Form
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
-        summary.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
-        summary.Controls.Add(ColumnHeading("Remaining", ContentAlignment.MiddleLeft), 0, 0);
-        summary.Controls.Add(ColumnHeading(mixedWindows ? "Plan window" : "5-hour", ContentAlignment.MiddleCenter), 1, 0);
-        summary.Controls.Add(ColumnHeading("Weekly", ContentAlignment.MiddleCenter), 2, 0);
-        summary.Height = 25 + 33 * enabled.Length;
+        summary.Height = 42 * enabled.Length;
         for (int row = 0; row < enabled.Length; row++)
         {
             int index = enabled[row];
@@ -319,9 +314,9 @@ sealed class QuotaWindow : Form
             button.Margin = new Padding(0, 2, 5, 4);
             button.Click += (sender, e) => ShowDetails(provider);
             providers[index] = button;
-            summary.Controls.Add(button, 0, row + 1);
+            summary.Controls.Add(button, 0, row);
             for (int column = 0; column < 2; column++)
-                summary.Controls.Add(CreateMeter(index, column), column + 1, row + 1);
+                summary.Controls.Add(CreateMeter(index, column), column + 1, row);
         }
 
         details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -356,15 +351,11 @@ sealed class QuotaWindow : Form
         return button;
     }
 
-    Label ColumnHeading(string text, ContentAlignment alignment)
-    {
-        return new Label { Text = text, Dock = DockStyle.Fill, TextAlign = alignment, ForeColor = muted,
-            Margin = new Padding(2, 0, 0, 0) };
-    }
-
     Panel CreateMeter(int index, int column)
     {
-        var cell = new Panel { Dock = DockStyle.Fill, Margin = new Padding(6, 0, 6, 3) };
+        var cell = new Panel { Dock = DockStyle.Fill, Margin = new Padding(5, 1, 5, 4) };
+        var caption = new Label { Dock = DockStyle.Top, Height = 15, TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = muted, AutoEllipsis = true };
         var value = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = strong };
         var meter = new Panel { Dock = DockStyle.Bottom, Height = 3, BackColor = track };
         meter.Paint += (sender, e) =>
@@ -375,7 +366,9 @@ sealed class QuotaWindow : Form
                 e.Graphics.FillRectangle(fill, 0, 0, (float)(meter.Width * limit.Remaining / 100), meter.Height);
         };
         cell.Controls.Add(value);
+        cell.Controls.Add(caption);
         cell.Controls.Add(meter);
+        captions[index, column] = caption;
         values[index, column] = value;
         meters[index, column] = meter;
         return cell;
@@ -463,30 +456,44 @@ sealed class QuotaWindow : Form
     void UpdateSummary(int index)
     {
         var reading = readings[index];
-        bool noLimits = reading != null && reading.Limits.Count == 0;
+        var limits = SummaryLimits(reading);
         for (int column = 0; column < 2; column++)
         {
-            string id = Quotas.Ids[index];
-            string window = column == 1 ? "Weekly" : id == "cursor" ? "Billing cycle" : id == "devin" ? "Daily" : "5-hour";
-            var limit = reading == null ? null : reading.Limits
-                .Where(item => item.Name == window ||
-                    item.Name.EndsWith(" · " + window, StringComparison.Ordinal))
-                .Where(item => !item.Reset.HasValue || item.Reset > DateTimeOffset.Now)
-                .OrderBy(item => item.Remaining).FirstOrDefault();
+            var limit = column < limits.Length ? limits[column] : null;
             var value = values[index, column];
-            string windowLabel = column != 0 || !mixedWindows ? "" : window == "Billing cycle" ? " Cycle" :
-                window == "Daily" ? " Day" : " 5h";
-            value.Text = limit != null ? limit.Remaining.ToString("0") + "%" + windowLabel :
-                reading == null ? "…" : noLimits && column == 0 ? "No data" : "—";
+            captions[index, column].Text = limit == null ? "" : SummaryLabel(limit);
+            value.Text = limit != null ? limit.Remaining.ToString("0") + "%" :
+                column != 0 || limits.Length > 0 ? "" :
+                reading == null ? "Checking…" : reading.Limits.Count == 0 ? "No data" : "Resetting";
             value.ForeColor = limit == null || (reading != null && reading.Cached) ? muted : ink;
-            value.AccessibleName = Quotas.Names[index] + " " + window + " remaining: " +
-                (limit != null ? (reading.Cached ? "Last reported " : "") + LimitText(limit) :
-                    reading == null ? "Checking" : "Unavailable");
+            value.AccessibleName = limit == null ? value.Text :
+                Quotas.Names[index] + " " + limit.Name + " remaining: " +
+                (reading.Cached ? "Last reported " : "") + LimitText(limit);
             var meter = meters[index, column];
             meter.Tag = limit;
             meter.Visible = limit != null;
             meter.Invalidate();
         }
+    }
+
+    static string SummaryLabel(Limit limit)
+    {
+        if (limit.SummaryName != null) return limit.SummaryName;
+        int separator = limit.Name.LastIndexOf(" · ", StringComparison.Ordinal);
+        return separator < 0 ? limit.Name : limit.Name.Substring(separator + 3);
+    }
+
+    static Limit[] SummaryLimits(Reading reading)
+    {
+        if (reading == null) return new Limit[0];
+        var now = DateTimeOffset.Now;
+        return reading.Limits
+            .Where(limit => !limit.Reset.HasValue || limit.Reset > now)
+            .GroupBy(SummaryLabel)
+            .Select(group => group.OrderBy(limit => limit.Remaining).First())
+            .OrderBy(limit => SummaryLabel(limit) == "5-hour" || SummaryLabel(limit) == "Daily" ? 0 :
+                SummaryLabel(limit) == "Weekly" ? 1 : 2)
+            .Take(2).ToArray();
     }
 
     void ShowDetails(int index)
