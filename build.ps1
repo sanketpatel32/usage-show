@@ -8,8 +8,8 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 }
 $output = Join-Path $PSScriptRoot 'build'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
-$sources = (Join-Path $PSScriptRoot 'Tray.cs'), (Join-Path $PSScriptRoot 'Quota.cs')
-$references = '/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.Net.Http.dll'
+$sources = (Join-Path $PSScriptRoot 'Tray.cs'), (Join-Path $PSScriptRoot 'Quota.cs'), (Join-Path $PSScriptRoot 'ExtraQuotas.cs')
+$references = '/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.Net.Http.dll','/r:System.Security.dll'
 $app = Join-Path $output 'UsageShow.exe'
 $compiled = Join-Path $output 'UsageShow.Next.exe'
 

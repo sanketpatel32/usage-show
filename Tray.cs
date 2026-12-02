@@ -55,7 +55,7 @@ sealed class TraySettings
 {
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UsageShow", "settings.json");
-    const string DefaultJson = "{\r\n  \"providers\": [\"codex\", \"zai\", \"muse\", \"antigravity\"],\r\n  \"refreshMinutes\": 3\r\n}\r\n";
+    const string DefaultJson = "{\r\n  \"providers\": [\"codex\", \"zai\", \"muse\", \"antigravity\", \"cursor\", \"devin\"],\r\n  \"refreshMinutes\": 3\r\n}\r\n";
     public readonly int[] Providers;
     public readonly TimeSpan RefreshInterval;
 
@@ -170,13 +170,13 @@ sealed class Tray : ApplicationContext
         lastRefresh = DateTimeOffset.Now;
         refreshing = false;
         window.UpdateStatus(lastRefresh, false);
-        var names = new[] { "Codex", "GLM", "Muse", "AG" };
+        var names = new[] { "Codex", "GLM", "Muse", "AG", "Cursor", "Devin" };
         var summary = settings.Providers.Select(index =>
         {
             var current = readings[index].Limits.Where(limit => !limit.Reset.HasValue || limit.Reset > DateTimeOffset.Now);
             return names[index] + " " + (current.Any() ? current.Min(limit => limit.Remaining).ToString("0") + "%" : "—");
         });
-        icon.Text = string.Join(" · ", summary);
+        icon.Text = string.Join("\n", summary);
     }
 
     async Task UpdateProvider(int index)
@@ -241,6 +241,7 @@ sealed class QuotaWindow : Form
     readonly Panel[,] meters = new Panel[Quotas.Names.Length, 2];
     readonly Button[] providers = new Button[Quotas.Names.Length];
     readonly int[] enabled;
+    readonly bool mixedWindows;
     readonly Label status;
     readonly Label title;
     readonly Button refresh;
@@ -253,6 +254,7 @@ sealed class QuotaWindow : Form
     public QuotaWindow(int[] enabled)
     {
         this.enabled = enabled;
+        mixedWindows = enabled.Any(index => Quotas.Ids[index] == "cursor" || Quotas.Ids[index] == "devin");
         bool dark = !SystemInformation.HighContrast && Equals(Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1), 0);
         surface = dark ? Color.FromArgb(30, 32, 40) : SystemColors.Window;
@@ -300,7 +302,7 @@ sealed class QuotaWindow : Form
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
         summary.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
         summary.Controls.Add(ColumnHeading("Remaining", ContentAlignment.MiddleLeft), 0, 0);
-        summary.Controls.Add(ColumnHeading("5-hour", ContentAlignment.MiddleCenter), 1, 0);
+        summary.Controls.Add(ColumnHeading(mixedWindows ? "Plan window" : "5-hour", ContentAlignment.MiddleCenter), 1, 0);
         summary.Controls.Add(ColumnHeading("Weekly", ContentAlignment.MiddleCenter), 2, 0);
         summary.Height = 25 + 33 * enabled.Length;
         for (int row = 0; row < enabled.Length; row++)
@@ -464,18 +466,22 @@ sealed class QuotaWindow : Form
         bool noLimits = reading != null && reading.Limits.Count == 0;
         for (int column = 0; column < 2; column++)
         {
-            string window = column == 0 ? "5-hour" : "Weekly";
+            string id = Quotas.Ids[index];
+            string window = column == 1 ? "Weekly" : id == "cursor" ? "Billing cycle" : id == "devin" ? "Daily" : "5-hour";
             var limit = reading == null ? null : reading.Limits
                 .Where(item => item.Name == window ||
                     item.Name.EndsWith(" · " + window, StringComparison.Ordinal))
                 .Where(item => !item.Reset.HasValue || item.Reset > DateTimeOffset.Now)
                 .OrderBy(item => item.Remaining).FirstOrDefault();
             var value = values[index, column];
-            value.Text = limit != null ? limit.Remaining.ToString("0") + "%" :
+            string windowLabel = column != 0 || !mixedWindows ? "" : window == "Billing cycle" ? " Cycle" :
+                window == "Daily" ? " Day" : " 5h";
+            value.Text = limit != null ? limit.Remaining.ToString("0") + "%" + windowLabel :
                 reading == null ? "…" : noLimits && column == 0 ? "No data" : "—";
-            value.ForeColor = limit == null ? muted : ink;
+            value.ForeColor = limit == null || (reading != null && reading.Cached) ? muted : ink;
             value.AccessibleName = Quotas.Names[index] + " " + window + " remaining: " +
-                (limit != null ? LimitText(limit) : reading == null ? "Checking" : "Unavailable");
+                (limit != null ? (reading.Cached ? "Last reported " : "") + LimitText(limit) :
+                    reading == null ? "Checking" : "Unavailable");
             var meter = meters[index, column];
             meter.Tag = limit;
             meter.Visible = limit != null;

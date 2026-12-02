@@ -21,6 +21,7 @@ sealed class Reading
 {
     public readonly List<Limit> Limits = new List<Limit>();
     public string Detail;
+    public bool Cached;
     public DateTimeOffset Checked = DateTimeOffset.Now;
 
     public void Add(string name, double? remaining, DateTimeOffset? reset)
@@ -30,16 +31,18 @@ sealed class Reading
     }
 }
 
-static class Quotas
+static partial class Quotas
 {
-    public static readonly string[] Ids = { "codex", "zai", "muse", "antigravity" };
-    public static readonly string[] Names = { "Codex", "Z.ai GLM", "Muse Code", "Antigravity" };
-    public static readonly Func<Task<Reading>>[] Read = { Codex, Zai, Muse, Antigravity };
+    public static readonly string[] Ids = { "codex", "zai", "muse", "antigravity", "cursor", "devin" };
+    public static readonly string[] Names = { "Codex", "Z.ai GLM", "Muse Code", "Antigravity", "Cursor", "Devin" };
+    static readonly Func<Task<Reading>>[] Read = { Codex, Zai, Muse, Antigravity, Cursor, Devin };
     static readonly DateTimeOffset Epoch = new DateTimeOffset(1970, 1, 1, 0, 0, 0, TimeSpan.Zero);
     static readonly HttpClient Http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromSeconds(15)
     };
+
+    static Quotas() { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
 
     public static Task<Reading> Fetch(int index)
     {
@@ -100,6 +103,7 @@ static class Quotas
         var directories = new List<string>((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
         directories.Add(Path.Combine(local, "agy", "bin"));
         directories.Add(Path.Combine(local, "Programs", "muse"));
+        directories.Add(Path.Combine(local, "Programs", "Devin", "resources", "app", "extensions", "windsurf", "devin", "bin"));
         directories.Add(Path.Combine(local, "Programs", "OpenAI", "Codex", "bin"));
         directories.Add(Path.Combine(roaming, "npm"));
         foreach (var entry in directories)
@@ -283,7 +287,6 @@ static class Quotas
             }
         }
         if (string.IsNullOrWhiteSpace(key)) return new Reading { Detail = "Set Z_AI_API_KEY to connect your coding plan." };
-        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var request = new HttpRequestMessage(HttpMethod.Get, "https://api.z.ai/api/monitor/usage/quota/limit"))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
@@ -332,7 +335,9 @@ static class Quotas
         var output = await Command(exe, "usage --json");
         if (!output.TrimStart().StartsWith("{", StringComparison.Ordinal))
             return new Reading { Detail = "Could not read usage. Check Muse CLI 1.4.13+ and sign-in." };
-        return ParseMuse(Json(output));
+        var response = Json(output);
+        var reading = ParseMuse(response);
+        return RememberMuse(reading, Str(Get(response, "reason")), MuseAccount());
     }
 
     static Reading ParseMuse(object result)
@@ -347,7 +352,7 @@ static class Quotas
         }
         if (reading.Limits.Count == 0)
             reading.Detail = Str(Get(result, "reason")) == "server_sent_no_usage"
-                ? "No usage reported yet. Check after your next Muse session."
+                ? "No active Muse usage window. Refresh after using Muse."
                 : "No limits reported. Check your Muse CLI sign-in.";
         return reading;
     }
@@ -392,9 +397,10 @@ static class Quotas
             codex.Limits[1].Remaining != 0 || zai.Limits.Count != 1 || zai.Limits[0].Remaining != 77 ||
             !zai.Limits[0].Reset.HasValue || zai.Limits[0].Reset != codex.Limits[0].Reset ||
             muse.Limits.Count != 1 || muse.Limits[0].Remaining != 91 || muse.Limits[0].Reset != zai.Limits[0].Reset ||
-            idleMuse.Limits.Count != 0 || !idleMuse.Detail.StartsWith("No usage reported") ||
+            idleMuse.Limits.Count != 0 || !idleMuse.Detail.StartsWith("No active Muse") ||
             agy.Limits.Count != 1 || agy.Limits[0].Name != "Gemini · Weekly" || agy.Limits[0].Remaining != 75 ||
             !agy.Limits[0].Reset.HasValue)
             throw new InvalidOperationException("Quota parser check failed.");
+        CheckExtraProviders();
     }
 }

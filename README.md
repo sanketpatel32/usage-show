@@ -1,6 +1,6 @@
 # Usage Show
 
-Usage Show is a lightweight Windows tray app for Codex, Z.ai GLM, Muse Code, and Google Antigravity quotas. It uses the Windows .NET Framework with no additional packages.
+Usage Show is a lightweight Windows tray app for Codex, Z.ai GLM, Muse Code, Google Antigravity, Cursor, and Devin quotas. It uses the Windows .NET Framework with no additional packages.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ This installs and launches the app for your Windows user and adds a shortcut to 
 
 ## Use the tray
 
-Click the green bars in the system tray or under the taskbar’s **Show hidden icons** arrow. The flyout shows the percentage remaining for 5-hour and weekly windows. Click a provider to see all quota windows and reset times. When several model groups have the same window length, the summary shows the lowest percentage remaining.
+Click the green bars in the system tray or under the taskbar’s **Show hidden icons** arrow. The flyout shows the percentage remaining for 5-hour and weekly windows, Cursor’s billing cycle, and Devin’s daily window. Click a provider to see all quota windows and reset times. When several model groups have the same window length, the summary shows the lowest percentage remaining.
 
 Click **Refresh** to fetch current limits. The flyout also refreshes automatically while open. The app stays idle while the flyout is closed. A dash means a window has no reported value.
 
@@ -28,8 +28,12 @@ Click **Refresh** to fetch current limits. The flyout also refreshes automatical
 | Z.ai GLM | `Z_AI_API_KEY`, `ZAI_API_KEY`, or `GLM_API_KEY` from Windows environment variables, then Z.ai configuration from Claude Code or OpenCode |
 | Muse Code | The signed-in Muse Code CLI (1.4.13 or later) |
 | Antigravity | The signed-in Antigravity CLI (`agy`) |
+| Cursor | The saved sign-in from Cursor Desktop or the Cursor Agent CLI. If needed, run `cursor-agent login` and refresh. |
+| Devin | The saved sign-in from Devin Desktop or the Devin CLI, with `devin` installed. If needed, run `devin auth login` and refresh. |
 
-The app makes usage queries without sending model prompts. Credentials and quota readings stay out of its settings file. For a missing quota, click the provider to see the reported status or setup hint.
+The app makes usage queries without sending model prompts. Its settings file contains provider choices and the refresh interval. For a missing quota, click the provider to see the status or setup hint.
+
+Muse may withhold allowance data before the first request in a new 5-hour window. Use Muse normally, then refresh Usage Show. While the tray app is running, it can keep the last reported windows for the same sign-in until those windows expire. The provider details show when that reading was reported.
 
 ## Customize
 
@@ -42,12 +46,12 @@ Right-click the tray icon and choose **Edit settings**. This opens `%LOCALAPPDAT
 }
 ```
 
-- Use one or more of `codex`, `zai`, `muse`, and `antigravity`. The app queries only the listed providers and shows them in that order. The default includes all four.
+- Use one or more of `codex`, `zai`, `muse`, `antigravity`, `cursor`, and `devin`. The app queries only the listed providers and shows them in that order. The default includes all six. To show the new providers in an existing list, add `"cursor"` and `"devin"`.
 - Set `refreshMinutes` to a whole number from 1 to 60. The default is 3 minutes. Manual refresh works at any interval.
 - Save the file, select **Exit** from the tray menu, and reopen the app. Remove the settings file to restore defaults.
 - Disable **Usage Show** in Windows Startup apps to turn off automatic startup.
 
-To customize further, fork the repo. [Tray.cs](Tray.cs) contains the UI and settings. [Quota.cs](Quota.cs) contains the provider integrations. Build locally with `./build.ps1 -Check` to run the quota parser and settings checks. Add `-Live` to query all four providers using your local account setup.
+To customize further, fork the repo and edit the tray UI or provider integrations. Run `./build.ps1 -Check` for the parser and settings checks. Add `-Live` to query all providers using your local account setup. [Tray.cs](Tray.cs) · [Quota.cs](Quota.cs) · [ExtraQuotas.cs](ExtraQuotas.cs)
 
 ## References
 
@@ -55,3 +59,4 @@ To customize further, fork the repo. [Tray.cs](Tray.cs) contains the UI and sett
 - [Z.ai's GLM Coding Plan usage plugin](https://github.com/zai-org/zai-coding-plugins/tree/main/plugins/glm-plan-usage)
 - [Meta's Muse Code subscription allowance](https://dev.meta.ai/docs/muse-code/subscriptions)
 - [Google Antigravity's quota command](https://antigravity.google/docs/cli/commands/usage/) and [AIQuotaBar's Windows tray integration](https://github.com/MDoots/AIQuotaBar)
+- [Cursor, Devin, and Muse quota sources](https://github.com/wakamex/clanker-usage#cursor)
