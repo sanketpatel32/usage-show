@@ -23,6 +23,7 @@ static class Program
         {
             Quotas.Check();
             TraySettings.Check();
+            Tray.CheckTooltip();
             Console.WriteLine("Quota parser and settings checks passed.");
             return;
         }
@@ -135,6 +136,7 @@ sealed class Tray : ApplicationContext
     readonly QuotaWindow window;
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 3000 };
     readonly Reading[] readings = new Reading[Quotas.Names.Length];
+    DateTimeOffset nextReset = DateTimeOffset.MaxValue;
     bool refreshing;
     bool exiting;
     DateTimeOffset lastRefresh = DateTimeOffset.MinValue;
@@ -151,6 +153,10 @@ sealed class Tray : ApplicationContext
         menu.Items.Add("Exit", null, (sender, e) => ExitThread());
         icon = new NotifyIcon { Icon = artwork, Text = "Usage Show", ContextMenuStrip = menu, Visible = true };
         icon.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) Show(); };
+        icon.MouseMove += (sender, e) =>
+        {
+            if (!exiting && DateTimeOffset.Now >= nextReset) UpdateTooltip();
+        };
         window.RefreshRequested += (sender, e) => Refresh();
         timer.Tick += (sender, e) => { if (window.Visible) RefreshIfDue(); };
         window.VisibleChanged += (sender, e) => timer.Enabled = window.Visible && !exiting;
@@ -181,13 +187,56 @@ sealed class Tray : ApplicationContext
         lastRefresh = DateTimeOffset.Now;
         refreshing = false;
         window.UpdateStatus(lastRefresh, false);
+        UpdateTooltip();
+    }
+
+    void UpdateTooltip()
+    {
+        var now = DateTimeOffset.Now;
         var names = new[] { "Codex", "GLM", "Muse", "AG", "Cursor", "Devin" };
-        var summary = settings.Providers.Select(index =>
+        nextReset = DateTimeOffset.MaxValue;
+        var summary = new List<string>();
+        foreach (var index in settings.Providers)
         {
-            var current = readings[index].Limits.Where(limit => !limit.Reset.HasValue || limit.Reset > DateTimeOffset.Now);
-            return names[index] + " " + (current.Any() ? current.Min(limit => limit.Remaining).ToString("0") + "%" : "—");
-        });
+            DateTimeOffset reset;
+            summary.Add(names[index] + " " + TooltipValue(readings[index], now, out reset));
+            if (reset < nextReset) nextReset = reset;
+        }
         icon.Text = string.Join("\n", summary);
+    }
+
+    static string TooltipValue(Reading reading, DateTimeOffset now, out DateTimeOffset reset)
+    {
+        reset = DateTimeOffset.MaxValue;
+        double? lowest = null;
+        foreach (var limit in reading.Limits)
+        {
+            if (limit.Reset.HasValue)
+            {
+                if (limit.Reset.Value <= now) continue;
+                if (limit.Reset.Value < reset) reset = limit.Reset.Value;
+            }
+            if (!lowest.HasValue || limit.Remaining < lowest.Value) lowest = limit.Remaining;
+        }
+        return lowest.HasValue ? lowest.Value.ToString("0") + "%" : "—";
+    }
+
+    public static void CheckTooltip()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var first = now.AddMinutes(1);
+        var second = now.AddMinutes(5);
+        var reading = new Reading();
+        reading.Add("Weekly", 80, second);
+        reading.Add("Daily", 5, first);
+        DateTimeOffset reset;
+        if (TooltipValue(reading, now, out reset) != "5%" || reset != first ||
+            TooltipValue(reading, first, out reset) != "80%" || reset != second ||
+            TooltipValue(reading, second, out reset) != "—" || reset != DateTimeOffset.MaxValue)
+            throw new InvalidOperationException("Expired tooltip limit.");
+        reading.Add("Monthly", 0, null);
+        if (TooltipValue(reading, second, out reset) != "0%" || reset != DateTimeOffset.MaxValue)
+            throw new InvalidOperationException("Missing undated tooltip limit.");
     }
 
     async Task UpdateProvider(int index)

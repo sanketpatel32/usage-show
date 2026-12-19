@@ -20,6 +20,8 @@ Click the green bars in the system tray or under the taskbar’s **Show hidden i
 
 The first time you open the flyout, Usage Show fetches your limits. Reopening it before the refresh interval expires shows the previous reading. While the flyout is open, it refreshes automatically at the interval you set. Closing it stops automatic refreshes. Click **Refresh** to request a new reading immediately.
 
+After the first refresh, hover over the tray icon to see the lowest remaining percentage for each provider. The tooltip drops expired limits when you move over the icon. A dash means there is no current reading. Hovering never contacts a provider.
+
 ## Automatic setup
 
 | Provider | Configuration the app reuses |
