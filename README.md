@@ -18,7 +18,7 @@ This installs and launches the app for your Windows user and adds a shortcut to 
 
 Click the green bars in the system tray or under the taskbar’s **Show hidden icons** arrow. Each provider row labels the allowances it reports. Cursor can show separate monthly model pools or a shared weekly allowance. Devin Max shows its weekly allowance, while plans with a daily allowance show both. Z.ai can report coding and MCP tool quotas with different reset times. Click a provider to see all returned limits and reset times.
 
-Click **Refresh** to fetch current limits. The flyout also refreshes automatically while open. The app stays idle while the flyout is closed.
+The first time you open the flyout, Usage Show fetches your limits. Reopening it before the refresh interval expires shows the previous reading. While the flyout is open, it refreshes automatically at the interval you set. Closing it stops automatic refreshes. Click **Refresh** to request a new reading immediately.
 
 ## Automatic setup
 
@@ -52,6 +52,10 @@ Right-click the tray icon and choose **Edit settings**. This opens `%LOCALAPPDAT
 - Disable **Usage Show** in Windows Startup apps to turn off automatic startup.
 
 To customize further, fork the repo and edit the tray UI or provider integrations. Run `./build.ps1 -Check` for the parser and settings checks. Add `-Live` to query all providers using your local account setup. [Tray.cs](Tray.cs) · [Quota.cs](Quota.cs) · [ExtraQuotas.cs](ExtraQuotas.cs)
+
+## Uninstall
+
+Choose **Exit** from the tray menu. For an installed copy, open `shell:startup` from the Windows Run dialog and remove the **Usage Show** shortcut. Delete `UsageShow.exe` from `%LOCALAPPDATA%\Programs\UsageShow`. To forget your preferences, also remove `%LOCALAPPDATA%\UsageShow\settings.json`. A portable build has no startup shortcut.
 
 ## References
 

@@ -65,6 +65,11 @@ sealed class TraySettings
         RefreshInterval = TimeSpan.FromMinutes(minutes >= 1 && minutes <= 60 ? minutes : 3);
     }
 
+    public bool RefreshDue(DateTimeOffset last, DateTimeOffset now)
+    {
+        return now < last || now - last >= RefreshInterval;
+    }
+
     public static TraySettings Load()
     {
         try { if (File.Exists(FilePath)) return Parse(File.ReadAllText(FilePath)); }
@@ -109,6 +114,10 @@ sealed class TraySettings
     {
         var custom = Parse(@"{""providers"":[""ZAI"",""codex"",""zai"",""unknown""],""refreshMinutes"":10}");
         var fallback = Parse(@"{""providers"":[],""refreshMinutes"":0}");
+        var last = DateTimeOffset.UtcNow;
+        if (custom.RefreshDue(last, last.AddMinutes(1)) || !custom.RefreshDue(last, last.AddMinutes(10)) ||
+            !custom.RefreshDue(DateTimeOffset.MinValue, last) || !custom.RefreshDue(last, last.AddMinutes(-1)))
+            throw new InvalidOperationException("Refresh interval check failed.");
         if (!custom.Providers.SequenceEqual(new[] { 1, 0 }) || custom.RefreshInterval.TotalMinutes != 10 ||
             fallback.Providers.Length != Quotas.Names.Length || fallback.RefreshInterval.TotalMinutes != 3)
             throw new InvalidOperationException("Tray settings check failed.");
@@ -137,27 +146,29 @@ sealed class Tray : ApplicationContext
         artwork = MakeIcon();
         menu = new ContextMenuStrip();
         menu.Items.Add("Show limits", null, (sender, e) => Show());
-        menu.Items.Add("Refresh", null, (sender, e) => { Show(); Refresh(); });
+        menu.Items.Add("Refresh", null, (sender, e) => Show(true));
         menu.Items.Add("Edit settings", null, (sender, e) => TraySettings.Open());
         menu.Items.Add("Exit", null, (sender, e) => ExitThread());
         icon = new NotifyIcon { Icon = artwork, Text = "Usage Show", ContextMenuStrip = menu, Visible = true };
         icon.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) Show(); };
         window.RefreshRequested += (sender, e) => Refresh();
-        timer.Tick += (sender, e) =>
-        {
-            if (!window.Visible) return;
-            if (DateTimeOffset.Now - lastRefresh >= settings.RefreshInterval) Refresh();
-            else window.UpdateStatus(lastRefresh, refreshing);
-        };
+        timer.Tick += (sender, e) => { if (window.Visible) RefreshIfDue(); };
         window.VisibleChanged += (sender, e) => timer.Enabled = window.Visible && !exiting;
         if (show) Show();
     }
 
-    void Show()
+    void Show(bool forceRefresh = false)
     {
         if (exiting) return;
         window.Open();
-        if (DateTimeOffset.Now - lastRefresh >= TimeSpan.FromMinutes(1)) Refresh();
+        if (forceRefresh) Refresh();
+        else RefreshIfDue();
+    }
+
+    void RefreshIfDue()
+    {
+        if (settings.RefreshDue(lastRefresh, DateTimeOffset.Now)) Refresh();
+        else window.UpdateStatus(lastRefresh, refreshing);
     }
 
     async void Refresh()
